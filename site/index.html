@@ -11,73 +11,135 @@
   <script type="module" src="app.mjs"></script>
 </head>
 <body>
-<a class="skip" href="#calculator">Skip to calculator</a>
+<a class="skip" href="#plan-form">Skip to inputs</a>
 <header>
-  <nav aria-label="Project"><a href="https://github.com/mottopanikeiku/rayleigh">rayleigh / source</a><label class="theme">Theme <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label></nav>
-  <p class="eyebrow">Paired sample-size calculator</p>
-  <h1>Plan a paired model comparison</h1>
-  <p class="intro">Choose the smallest accuracy gap you care about, then say how often the models disagree: as an assumption, or as counts from a pilot. The calculator turns that into an item count using a two-sided Gaussian approximation.</p>
+  <nav aria-label="Project">
+    <a class="wordmark" href="#calculator">
+      <svg width="35" height="26" viewBox="0 0 35 26" fill="none" stroke="currentColor" stroke-width="4" aria-hidden="true">
+        <path d="M2 24V18 M9 24V10 M16 24V2 M23 24V7 M30 24V16"/>
+      </svg>rayleigh
+    </a>
+    <a href="#method">Method</a>
+    <a class="source" href="https://github.com/mottopanikeiku/rayleigh">Source</a>
+    <label class="theme"><span>Theme</span><select id="theme" aria-label="Theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+  </nav>
+  <h1>How many questions do you need?</h1>
+  <p class="intro">Compare two models on right-or-wrong answers. Choose the smallest accuracy gap that matters <em>before</em> you run a pilot.</p>
 </header>
 <main>
-  <section id="calculator" aria-labelledby="plan-title" tabindex="-1">
-    <h2 id="plan-title">Inputs</h2>
-    <p>In a paired comparison both models answer the same items, while in an unpaired one each model gets a separate set of items.</p>
-    <div class="planner">
-      <form id="plan-form">
-        <fieldset>
-          <legend>Target difference</legend>
-          <label for="input-mode">Specify</label>
-          <select id="input-mode"><option value="accuracies">Two accuracies</option><option value="gap">Baseline accuracy and a gap</option></select>
-          <div class="fields">
-            <div><label for="accuracy-a">Model A accuracy (%)</label><input id="accuracy-a" type="number" min="0" max="100" step="any" value="70" required></div>
-            <div id="accuracy-b-field"><label for="accuracy-b">Model B accuracy (%)</label><input id="accuracy-b" type="number" min="0" max="100" step="any" value="72" required></div>
-            <div id="gap-field" hidden><label for="gap">B − A gap (percentage points)</label><input id="gap" type="number" min="-100" max="100" step="any" value="2" disabled required></div>
+  <div class="planner" id="calculator">
+    <div class="results">
+      <section class="answer" id="answer" tabindex="-1" aria-labelledby="answer-heading">
+        <div class="heading">
+          <h2 class="eyebrow" id="answer-heading">Sample size</h2>
+          <a class="edit-link" href="#plan-form">Edit inputs</a>
+        </div>
+        <div aria-live="polite" aria-atomic="true">
+          <div id="plan">
+            <div class="quantity">
+              <strong class="item-count" id="item-count">—</strong>
+              <div><strong id="item-unit"></strong><span id="response-count"></span></div>
+            </div>
+            <p id="plan-details"></p>
+            <div id="at-budget" hidden>
+              <strong id="budget-advice"></strong>
+              <span id="budget-power"></span>
+            </div>
+            <p class="error" id="exact-warning" hidden></p>
           </div>
-          <p class="hint">A 2-point gap means 70% versus 72%, and the baseline accuracy matters because it helps determine the variance.</p>
-        </fieldset>
-        <fieldset>
-          <legend>Study design</legend>
-          <label for="design">Items</label><select id="design"><option value="paired">Paired: same items for both models</option><option value="unpaired">Unpaired: independent items, equal counts</option></select>
-          <div id="paired-fields">
-            <label for="dependence">Dependence between models</label><select id="dependence"><option value="correlation">Correlation of correctness</option><option value="discordance">Fraction of items where models disagree</option><option value="pilot">Pilot counts, planned at the 95% upper bound</option></select>
-            <div id="correlation-field"><label for="correlation">Correlation (−1 to 1)</label><input id="correlation" type="number" min="-1" max="1" step="any" value="0.5" required></div>
-            <div id="discordance-field" hidden><label for="discordance">Discordant items (%)</label><input id="discordance" type="number" min="0" max="100" step="any" value="20.601191" disabled required></div>
-            <div id="pilot-field" class="fields" hidden><div><label for="pilot-items">Pilot items</label><input id="pilot-items" type="number" min="1" step="1" value="64" disabled required></div><div><label for="pilot-disagreements">Pilot disagreements</label><input id="pilot-disagreements" type="number" min="0" step="1" value="10" disabled required></div></div>
-            <p class="hint">Discordance counts items on which exactly one model is correct, and not every correlation is possible for two binary accuracies. With pilot counts, the plan uses a one-sided 95% upper bound on discordance, as the study recommends when models disagree on 5% of items or fewer.</p>
+          <p id="plan-error" class="error" hidden></p>
+        </div>
+      </section>
+      <figure id="pilot-story" hidden>
+        <h2 id="story-title"></h2>
+        <p id="pilot-explanation"></p>
+        <div id="distribution" aria-hidden="true">
+          <div class="legend"><span id="tail-label"></span><span id="rest-label"></span></div>
+          <div class="histogram">
+            <span id="peak"></span>
+            <div id="bars"></div>
           </div>
-        </fieldset>
-        <fieldset>
-          <legend>Error rates</legend>
-          <div class="fields"><div><label for="alpha">Two-sided alpha</label><input id="alpha" type="number" min="0.000001" max="0.5" step="any" value="0.05" required></div><div><label for="power">Target power (%)</label><input id="power" type="number" min="1" max="99.9999" step="any" value="80" required></div></div>
-          <p class="hint">Alpha is the false-positive rate for one comparison, and power is the chance of detecting the target gap under your assumptions.</p>
-        </fieldset>
-        <button type="submit">Calculate item budget</button>
-      </form>
-      <div class="answer" aria-live="polite" aria-atomic="true" id="answer">
-        <p class="eyebrow">Items needed</p>
-        <p class="item-count" id="item-count">—</p>
-        <p id="item-unit">per model</p>
-        <p id="plan-details">Choose the comparison, then calculate.</p>
-        <p id="plan-error" class="error" hidden></p>
-        <hr>
-        <p>This budget assumes independent items and a fixed variance, and the target gap should be chosen before you look at pilot scores.</p>
-        <p>For very small budgets, check exact McNemar power, which the <a href="https://github.com/mottopanikeiku/rayleigh#from-a-pilot">Python planner</a> computes from a pilot CSV.</p>
-      </div>
+          <div id="ticks"></div>
+          <div class="axis-title">Disagreements per pilot</div>
+        </div>
+        <figcaption id="larger-pilot"></figcaption>
+      </figure>
+      <p id="assumed" hidden></p>
+      <p class="hint" id="caveat">Assumes independent questions. Gaussian power can be optimistic, especially with few disagreements. <a href="#method">Check the assumptions</a>.</p>
     </div>
-  </section>
-  <section aria-labelledby="calibration-title">
-    <h2 id="calibration-title">Pilot plans on five benchmarks</h2>
-    <p>I used small pilots to plan comparisons, then tested the budgets by resampling unused benchmark items. Select a benchmark to see how often those plans reached their 80% power target.</p>
+    <form id="plan-form" aria-labelledby="input-title" tabindex="-1">
+      <div class="heading">
+        <h2 id="input-title">Your comparison</h2>
+        <button class="reset" type="reset">Reset example</button>
+      </div>
+      <fieldset>
+        <legend class="sr-only">Question selection</legend>
+        <div class="fields">
+          <div>
+            <label for="design">Questions</label>
+            <select id="design"><option value="paired">Same for both</option><option value="unpaired">Independent sets</option></select>
+          </div>
+          <div id="paired-fields">
+            <label for="dependence">Disagreement</label>
+            <select id="dependence"><option value="pilot">Pilot counts</option><option value="discordance">Assumed rate</option><option value="correlation">Correlation</option></select>
+          </div>
+        </div>
+        <div id="pilot-field">
+          <div class="fields">
+            <div><label for="pilot-items">Pilot questions</label><input id="pilot-items" type="number" inputmode="numeric" min="1" step="1" value="64" required></div>
+            <div><label for="pilot-disagreements">Disagreements</label><input id="pilot-disagreements" type="number" inputmode="numeric" min="0" step="1" value="10" aria-describedby="pilot-hint" required></div>
+          </div>
+          <p class="hint" id="pilot-hint">Count a disagreement only when exactly one model is right.</p>
+        </div>
+        <div id="correlation-field" hidden><label for="correlation">Correlation of correctness (−1 to 1)</label><input id="correlation" type="number" min="-1" max="1" step="any" value="0.5" required></div>
+        <div id="discordance-field" hidden><label for="discordance">Exactly one model right (%)</label><input id="discordance" type="number" min="0" max="100" step="any" value="20" required></div>
+      </fieldset>
+      <fieldset>
+        <legend class="sr-only">Target and error rates</legend>
+        <div class="fields">
+          <div>
+            <label for="input-mode">Specify target</label>
+            <select id="input-mode"><option value="gap">Accuracy gap</option><option value="accuracies">Two accuracies</option></select>
+          </div>
+          <div id="gap-field"><label for="gap">B − A (points)</label><input id="gap" type="number" min="-100" max="100" step="any" value="5" aria-describedby="gap-hint" required></div>
+        </div>
+        <div class="fields">
+          <div id="accuracy-a-field" hidden><label for="accuracy-a">Model A (%)</label><input id="accuracy-a" type="number" min="0" max="100" step="any" value="70" required></div>
+          <div id="accuracy-b-field" hidden><label for="accuracy-b">Model B (%)</label><input id="accuracy-b" type="number" min="0" max="100" step="any" value="75" required></div>
+        </div>
+        <p class="hint" id="gap-hint">For example, 70% vs. 75% is a 5-point gap.</p>
+        <div class="fields">
+          <div><label for="power">Target power (%)</label><input id="power" type="number" min="1" max="99.9999" step="any" value="80" required></div>
+          <div><label for="alpha">Two-sided alpha</label><input id="alpha" type="number" min="0.000001" max="0.5" step="any" value="0.05" required></div>
+        </div>
+      </fieldset>
+      <label for="available">New questions per model <span class="hint">(optional)</span></label>
+      <input id="available" type="number" inputmode="numeric" min="1" max="9007199254740991" step="1" value="600" aria-describedby="available-hint">
+      <p class="hint" id="available-hint">Leave out the pilot. Clear to plan without a budget.</p>
+      <p id="form-error" class="error" hidden></p>
+      <button type="submit">View result <span aria-hidden="true">↑</span></button>
+    </form>
+  </div>
+  <section aria-labelledby="calibration-title" class="study">
+    <p class="eyebrow">Historical comparison</p>
+    <h2 id="calibration-title">What if the pilot also sets the gap?</h2>
+    <p>These plans used the <em>observed</em> gap and sample variance, not the fixed target and upper bound above. I tested them on unused questions. Change the benchmark or pilot size to see how often they reached 80% power.</p>
     <div class="fields filters"><div><label for="benchmark">Benchmark</label><select id="benchmark"><option value="arc">ARC-Challenge</option><option value="gsm8k">GSM8K</option><option value="winogrande">WinoGrande</option><option value="hellaswag">HellaSwag</option><option value="mmlu">MMLU</option></select></div><div><label for="pilot">Pilot items</label><select id="pilot"><option value="128">128</option><option value="256">256</option></select></div></div>
     <div id="calibration" aria-live="polite" aria-atomic="true"><p>Loading results…</p></div>
-    <p class="hint">Each benchmark has 40 model pairs chosen independently of scores, with five pilot splits per pair. Each plan with a usable gap and variance gets 1,000 exact two-sided McNemar trials, sampling unused items with replacement, against a target of 80% power at alpha 0.05.</p>
-    <p class="hint">The data cover 395 models from the 2024 Open LLM Leaderboard. The results below describe those pilot plans, so they stay fixed when you change the calculator inputs.</p>
-    <p class="source-links">Every plan and setting behind these numbers is in the repository's <a href="https://github.com/mottopanikeiku/rayleigh/tree/main/results">results folder</a>.</p>
+    <p class="hint">For each benchmark I chose 40 pairs independently of scores from 395 Open LLM Leaderboard models, with five splits per pair. Each evaluated plan gets 1,000 exact two-sided McNemar trials at alpha 0.05, resampling unused questions with replacement. <a href="https://github.com/mottopanikeiku/rayleigh/tree/main/results">Plans and settings</a></p>
   </section>
-  <section aria-labelledby="method-title" class="method">
-    <h2 id="method-title">Calculation</h2>
-    <p>For a gap δ, the unpaired variance is p<sub>A</sub>(1 − p<sub>A</sub>) + p<sub>B</sub>(1 − p<sub>B</sub>). For paired items it is q − δ², where q is discordance, or equivalently the unpaired variance minus twice the covariance. From pilot counts, the variance v is the one-sided 95% Clopper–Pearson upper bound on q, which also bounds q − δ². I find the smallest integer n with Φ(−z − |δ|√(n/v)) + Φ(|δ|√(n/v) − z) at least the target power, where z is the two-sided normal critical value.</p>
-    <p>The browser and Python planners agree within one item on the <a href="https://github.com/mottopanikeiku/rayleigh/tree/main/site">test grid</a>, and the browser's discordance bounds match SciPy's within 10<sup>−12</sup>. With an assumed disagreement rate the Gaussian budget can fall short when disagreement is rare, and any Gaussian budget can fall short for very small samples. Clustered questions or several comparisons need their own adjustment.</p>
+  <section aria-labelledby="method-title" class="method" id="method">
+    <h2 id="method-title">What the number means</h2>
+    <p><strong>Power</strong> is the chance of detecting the specified gap if it is real. <strong>Alpha</strong> is the false-positive rate under no gap. These are targets for one two-sided comparison on new independent questions. Clusters and multiple comparisons need separate adjustments.</p>
+    <p><strong>Small samples can miss badly.</strong> At 80% disagreement and a 60-point gap, a true-variance Gaussian plan asks for 10 questions. The exact paired test has only 47.5% power there. Check nearby budgets with <a href="https://github.com/mottopanikeiku/rayleigh/blob/main/examples/plan_from_pilot.py">Python’s exact McNemar example</a>, especially when disagreements are rare.</p>
+    <details>
+      <summary>Variance, confidence bounds and rounding</summary>
+      <p>Each paired score difference is −1, 0 or 1. Its square is 1 exactly when the models disagree, so its variance is q − δ², where q is the disagreement rate and δ is the accuracy gap. A gap of size |δ| needs at least that much disagreement. For independent sets the variance is p<sub>A</sub>(1 − p<sub>A</sub>) + p<sub>B</sub>(1 − p<sub>B</sub>).</p>
+      <p>With pilot counts, the calculator uses the one-sided 95% Clopper–Pearson upper bound on q as a conservative variance, not an estimate of q − δ². If even that bound is below the gap, it shows no paired plan. Across repeated independent pilots the bound covers the true q at least 95% of the time. It does not give a 95% chance of achieving the target power.</p>
+      <p>Within 10⁻¹⁰ percentage points of the bound, the calculator checks whether the probability of seeing this many disagreements or fewer at the entered gap is at least 5%. This exact check supports up to 128 questions and 30 decimal places in points (128 characters per input). Beyond these limits a close call is indeterminate and no paired plan is shown.</p>
+      <p>The chart shows binomial probabilities at the bound, grouping adjacent counts for large pilots. The browser accepts up to 10 million pilot questions.</p>
+      <p>With z the two-sided normal critical value, the calculator finds the first whole n for which Φ(−z − |δ|√(n/v)) + Φ(|δ|√(n/v) − z) reaches the target. It compares before rounding the displayed percentages. See the <a href="https://github.com/mottopanikeiku/rayleigh/tree/main/site">Python comparison grid</a>.</p>
+    </details>
   </section>
 </main>
 <footer>Alp Cetin · <a href="https://github.com/mottopanikeiku/rayleigh">Source and methods</a></footer>

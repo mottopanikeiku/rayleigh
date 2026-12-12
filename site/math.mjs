@@ -53,7 +53,7 @@ function validatePlan(delta, variance, alpha) {
   finite(variance, 'Variance');
   finite(alpha, 'Alpha');
   if (Math.abs(delta) > 1) throw new RangeError('The absolute gap cannot exceed 100 percentage points.');
-  if (!(variance > 0)) throw new RangeError('Variance must be positive; a zero-variance pilot cannot support planning.');
+  if (!(variance > 0)) throw new RangeError('These assumptions give no positive variance. Choose a non-degenerate comparison.');
   if (!(alpha > 0 && alpha < 1)) throw new RangeError('Alpha must be between 0 and 1.');
 }
 
@@ -95,28 +95,68 @@ export function requiredItems(delta, variance, alpha = 0.05, power = 0.8) {
   return upper;
 }
 
-function binomialCDF(k, n, p) {
-  // P(Binomial(n, p) <= k), summed in log space so large pilots do not underflow.
-  const logRatio = Math.log(p) - Math.log1p(-p);
-  let logTerm = n * Math.log1p(-p);
-  let max = logTerm;
-  let sum = 1;
-  for (let i = 0; i < k; i++) {
-    logTerm += Math.log((n - i) / (i + 1)) + logRatio;
-    if (logTerm > max) {
-      sum = sum * Math.exp(max - logTerm) + 1;
-      max = logTerm;
-    } else {
-      sum += Math.exp(logTerm - max);
-    }
+// Bound work on the UI thread, including for inputs pasted in scientific notation.
+export const MAX_PILOT_ITEMS = 10_000_000;
+
+// Start at a mode, not at P(X=0), which can underflow. On either side the
+// weights decrease; even n omitted terms below 1e-24 sum to less than 1e-16.
+// Both the inversion and the plot use this same binomial distribution.
+function binomialWeights(n, p, visit) {
+  const mode = Math.floor((n + 1) * p);
+  visit(mode, 1);
+  let total = 1;
+  let weight = 1;
+  for (let i = mode; i > 0; i--) {
+    weight *= (i * (1 - p)) / ((n - i + 1) * p);
+    if (weight < 1e-24) break;
+    visit(i - 1, weight);
+    total += weight;
   }
-  return Math.min(1, Math.exp(max) * sum);
+  weight = 1;
+  for (let i = mode; i < n; i++) {
+    weight *= ((n - i) * p) / ((i + 1) * (1 - p));
+    if (weight < 1e-24) break;
+    visit(i + 1, weight);
+    total += weight;
+  }
+  return total;
+}
+
+function binomialCDF(k, n, p) {
+  let left = 0;
+  const total = binomialWeights(n, p, (i, weight) => {
+    if (i <= k) left += weight;
+  });
+  return left / total;
+}
+
+// Bin counts for display, never across the observed cutoff. The outermost
+// bars collect the tails, so zooming in on the mode does not discard mass.
+export function pilotHistogram(discordant, n, bound) {
+  if (discordant === n) return [{ first: n, last: n, probability: 1 }];
+  const mean = n * bound;
+  const sd = Math.sqrt(mean * (1 - bound));
+  const width = Math.max(1, Math.ceil(sd / 5));
+  const split = discordant + 1;
+  const low = Math.max(-Math.ceil(split / width), Math.floor((mean - 4 * sd - split) / width));
+  const high = Math.min(Math.floor((n - split) / width), Math.ceil((mean + 4 * sd - split) / width));
+  const mass = new Float64Array(high - low + 1);
+  const total = binomialWeights(n, bound, (i, weight) => {
+    const index = Math.floor((i - split) / width);
+    mass[Math.max(low, Math.min(high, index)) - low] += weight;
+  });
+  return Array.from(mass, (weight, i) => ({
+    first: i === 0 ? 0 : split + (low + i) * width,
+    last: i === mass.length - 1 ? n : split + (low + i + 1) * width - 1,
+    probability: weight / total,
+  }));
 }
 
 // One-sided Clopper-Pearson upper bound on disagreement, matching
 // discordance_upper_bound in src/eval_power/stats.py.
 export function discordanceUpperBound(discordant, n, confidence = 0.95) {
   if (!Number.isSafeInteger(n) || n < 1) throw new RangeError('Pilot items must be a whole number of at least 1.');
+  if (n > MAX_PILOT_ITEMS) throw new RangeError('The browser supports up to 10,000,000 pilot items.');
   if (!Number.isSafeInteger(discordant) || discordant < 0 || discordant > n) {
     throw new RangeError('Pilot disagreements must be a whole number between 0 and the pilot size.');
   }
@@ -128,13 +168,85 @@ export function discordanceUpperBound(discordant, n, confidence = 0.95) {
   // The bound is the q at which seeing this few disagreements has probability 1 - confidence.
   let lower = 0;
   let upper = 1;
-  for (let k = 0; k < 200; k++) {
+  for (let k = 0; k < 100; k++) {
     const middle = (lower + upper) / 2;
     if (middle <= lower || middle >= upper) break;
     if (binomialCDF(discordant, n, middle) > tail) lower = middle;
     else upper = middle;
   }
   return (lower + upper) / 2;
+}
+
+// 30 decimal places in percentage points = 32 in a probability. Bound both
+// the coefficient and the exponent before doing any integer arithmetic.
+const scale = 10n ** 32n;
+function decimalUnits(value, places) {
+  const text = String(value);
+  if (!text || text.length > 128) return null;
+  const [mantissa, exponent = 0] = text.split(/e/i);
+  const [whole, fraction = ''] = mantissa.split('.');
+  const digits = (whole + fraction).replace(/0+$/, '');
+  if (!digits || digits === '-') return 0n;
+  const shift = places + Number(exponent) + whole.length - digits.length;
+  if (shift < 0 || shift > 32) return null;
+  return BigInt(digits) * 10n ** BigInt(shift);
+}
+
+export const pointUnits = text => decimalUnits(text, 30);
+
+export function pointText(units) {
+  const digits = (units < 0n ? -units : units).toString().padStart(31, '0');
+  const fraction = digits.slice(-30).replace(/0+$/, '');
+  return (units < 0n ? '-' : '') + digits.slice(0, -30) + (fraction ? `.${fraction}` : '');
+}
+
+// Same bounded comparison as _allows_gap in the CLI. The guard band selects
+// a more precise calculation; it never makes an above-bound gap feasible.
+export function pilotAllows(delta, bound, k, n, exactGap) {
+  if (exactGap == null) {
+    // Extra decimal places can round to exactly 100 points. Never use
+    // that rounded value to waive the domain or precision check.
+    const gap = Math.abs(delta);
+    if (gap > 1) return false;
+    if (Math.abs(gap - bound) <= 1e-12 + 2 * Number.EPSILON) return null;
+    return gap < bound;
+  }
+  const hits = exactGap < 0n ? -exactGap : exactGap;
+  if (hits > scale) return false;
+  if (k === n && bound === 1) return true;
+  if (hits === scale) return false;
+  const upper = decimalUnits(bound, 32);
+  if (upper === null) return null;
+  const distance = hits - upper;
+  const tolerance = 10n ** 20n; // 10^-12 in the same units as the exact input.
+  if (distance < -tolerance) return true;
+  if (distance > tolerance) return false;
+  if (!(0 <= k && k < n && n <= 128)) return null;
+
+  // P[Binomial(n, gap) <= k] >= 1/20, without rounding either side.
+  const misses = scale - hits;
+  let term = misses ** BigInt(n);
+  let total = term;
+  for (let i = 1; i <= k; i++) {
+    term = term * BigInt(n - i + 1) * hits / (BigInt(i) * misses);
+    total += term;
+  }
+  return 20n * total >= scale ** BigInt(n);
+}
+
+export function pilotConflict(delta, bound, k, n, exactGap = decimalUnits(delta, 32)) {
+  const allowed = pilotAllows(delta, bound, k, n, exactGap);
+  if (allowed) return null;
+  if (allowed === null) {
+    return 'No paired plan. The disagreement check is indeterminate: the gap is too close to the 95% upper bound. Exact comparison supports up to 128 pilot questions and 30 decimal places in points.';
+  }
+  const needed = formatPercent(Math.abs(delta), 9);
+  const upper = formatPercent(bound, 9);
+  if (needed === upper) {
+    const target = exactGap === null ? 'The gap' : `The ${pointText(exactGap < 0n ? -exactGap : exactGap)}-point gap`;
+    return `No paired plan. ${target} exceeds the pilot’s 95% upper bound before rounding. At this gap, the chance of a count this low is below 5%.`;
+  }
+  return `No paired plan. This gap needs at least ${needed} disagreement, above the pilot’s 95% upper bound (${upper}). Check the counts or revisit the target. The pilot is evidence, not proof.`;
 }
 
 export function comparisonVariance({ pa, pb, paired, dependence = 'correlation', rho = 0, discordance, pilotItems, pilotDisagreements }) {
@@ -146,8 +258,12 @@ export function comparisonVariance({ pa, pb, paired, dependence = 'correlation',
   const maxDiscordance = Math.min(pa + pb, 2 - pa - pb);
   if (!paired) return { variance: independent, discordance: null, minDiscordance, maxDiscordance };
   if (dependence === 'pilot') {
-    // Like the Python bound plan: Var(A - B) = q - gap² <= q, so the bound itself is the variance.
     const bound = discordanceUpperBound(pilotDisagreements, pilotItems);
+    const a = decimalUnits(pa, 32);
+    const b = decimalUnits(pb, 32);
+    const conflict = pilotConflict(minDiscordance, bound, pilotDisagreements, pilotItems,
+      a === null || b === null ? null : b - a);
+    if (conflict) throw new RangeError(conflict);
     return { variance: bound, discordance: bound, minDiscordance, maxDiscordance };
   }
   let q;
@@ -164,7 +280,7 @@ export function comparisonVariance({ pa, pb, paired, dependence = 'correlation',
   }
   const tolerance = 1e-12;
   if (q < minDiscordance - tolerance || q > maxDiscordance + tolerance) {
-    throw new RangeError(`These accuracies require discordance between ${formatPercent(minDiscordance, 2)} and ${formatPercent(maxDiscordance, 2)}. Choose a feasible correlation or discordance.`);
+    throw new RangeError(`These accuracies require discordance between ${formatPercent(minDiscordance, 9)} and ${formatPercent(maxDiscordance, 9)}. Choose a feasible correlation or discordance.`);
   }
   q = Math.max(minDiscordance, Math.min(maxDiscordance, q));
   return { variance: q - (pa - pb) ** 2, discordance: q, minDiscordance, maxDiscordance };

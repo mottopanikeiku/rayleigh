@@ -1,5 +1,6 @@
 """Shared-item CSV input: explicit IDs, strict binary scores, CLI agreement with .npy."""
 
+import csv
 import json
 import runpy
 import sys
@@ -86,7 +87,18 @@ def test_cli_csv_matches_npy_and_reports_bound_plan(tmp_path, capsys):
     assert result["paired_items_per_model"] == required_items(0.05, paired_variance(a, b)) == 496
     assert result["bound_items_per_model"] == required_items(0.05, result["discordance_upper_95"])
     assert result["bound_items_per_model"] == 787
+    assert result["unpaired_items_per_model"] == 611
     assert any("Clopper-Pearson" in value for value in result["assumptions"])
+
+
+def test_fixed_budget_changes_the_decision_across_pilot_rules(capsys):
+    main(["--difference", ".05", "--pilot", str(EXAMPLE), "--budget", "600"])
+    budget = json.loads(capsys.readouterr().out)["budget"]
+    assert budget["items_per_model"] == 600
+    assert budget["paired"]["power"] > 0.8 > budget["bound"]["power"]
+    assert budget["paired"]["minimum_detectable_difference"] < 0.05
+    assert budget["bound"]["minimum_detectable_difference"] > 0.05
+    assert budget["unpaired"]["power"] < 0.8
 
 
 def test_cli_zero_discordance_pilot_keeps_only_the_bound_plan(tmp_path, capsys):
@@ -99,8 +111,15 @@ def test_cli_zero_discordance_pilot_keeps_only_the_bound_plan(tmp_path, capsys):
     assert result["bound_items_per_model"] == required_items(0.02, 1 - 0.05 ** (1 / 32))
 
 
-def test_cli_reports_csv_errors_without_traceback(tmp_path, capsys):
-    path = write(tmp_path, "item_id,model_a,model_b\nq1,1,0\nq1,0,0\n")
+@pytest.mark.parametrize(
+    "last_row",
+    ["aa,0,0", "aa\0,0,0", "\0,0,0", 'bb,0,"1', "a" * (csv.field_size_limit() + 1) + ",0,1"],
+    ids=["duplicate", "trailing-nul", "nul-only", "open-quote", "oversized"],
+)
+def test_cli_reports_csv_errors_without_traceback(last_row, tmp_path, capsys):
+    path = write(tmp_path, f"item_id,model_a,model_b\naa,1,0\n{last_row}")
+    with pytest.raises(ValueError, match="CSV line 3"):
+        read_paired_csv(path)
     with pytest.raises(SystemExit) as exc:
         main(["--difference", "0.05", "--pilot", str(path)])
     assert exc.value.code == 2

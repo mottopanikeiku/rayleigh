@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatDecimal, formatPercent, formatPointGap } from './format.mjs';
+import { formatDecimal, formatPercent, formatPointGap, formatPower } from './format.mjs';
 import { comparisonVariance } from './math.mjs';
 
 test('Point gaps trim zeros and floating-point subtraction noise', () => {
@@ -10,13 +10,15 @@ test('Point gaps trim zeros and floating-point subtraction noise', () => {
   }
   assert.equal(formatPointGap(0.025), '2.5');
   assert.equal(formatPointGap(0.00125), '0.125');
-  assert.equal(formatPointGap(0.123456), '12.346');
+  assert.equal(formatPointGap(0.123456), '12.3456');
   assert.equal(formatPointGap(0.1), '10');
   assert.equal(formatPointGap(1), '100');
 });
 
 test('Small nonzero gaps stay visible and zero has no decimal padding', () => {
   assert.equal(formatPointGap(0.000004), '0.0004');
+  assert.equal(formatPointGap(0.00051 / 100), '0.00051');
+  assert.equal(formatPointGap(-0.00149 / 100), '0.00149');
   assert.equal(formatPointGap(0), '0');
   assert.equal(formatPointGap(-0), '0');
 });
@@ -27,6 +29,12 @@ test('Percentages and variance use the same unpadded decimal style', () => {
   assert.equal(formatPercent(0.0234, 2), '2.34%');
   assert.equal(formatDecimal(0.20584311, 6), '0.205843');
   assert.equal(formatDecimal(0.21, 6), '0.21');
+});
+
+test('Rounded power does not turn near misses into hits or certainty', () => {
+  assert.equal(formatPower(0.7999999, 0.8), 'Just below 80%');
+  assert.equal(formatPower(0.999998, 0.999999), 'Just below 99.9999%');
+  assert.equal(formatPower(1, 0.8), '>99.99%');
 });
 
 test('Feasible-discordance errors also trim trailing zeros', () => {

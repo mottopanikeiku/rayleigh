@@ -1,10 +1,23 @@
 # Method
 
-This page describes how the simulations, the planner and the follow-up experiments work, and the results tables live in [`results/known_truth`](../results/known_truth).
+## Planning from a new pilot
+
+For binary scores let δ = E[A−B], d = |δ| and q = P(A≠B). A gap of d requires at least d disagreement. The CLI checks whether each pilot variance could describe **any** population with the requested gap:
+
+- Paired: Var(A−B) = q−d² lies between d(1−d) and 1−d².
+- Independent sets: with mean accuracy m = (pA+pB)/2, the two binomial variances sum to 2m(1−m)−d²/2. Since d/2 ≤ m ≤ 1−d/2, the range is d(1−d) to (1−d²)/2.
+
+The endpoints are allowed, but zero variance cannot support Gaussian planning. The CLI compares exact count-based fractions with the limits for the decimal target before converting a feasible variance to floating point for the power calculation. Swapping right and wrong in both columns gives the same answer. At a five-point gap, one disagreement in 64 gives a paired sample variance of 0.015625, below the minimum 0.0475. That pilot cannot justify transferring its sample variance to this target.
+
+The CLI and calculator also use a one-sided 95% Clopper–Pearson upper bound on q as a conservative variance, not a point estimate. It can exceed the maximum actual variance. If even the bound is below d, neither paired rule gives a plan. This is a warning about the pilot and target, not a proof about the population.
+
+Within 10⁻¹² of the numerical bound (in probability units), the planners compare the binomial tail at the entered gap instead of trusting rounded values. For k disagreements in n questions, the gap passes if P[Binomial(n, d) ≤ k] ≥ 1/20. If all pairs disagree, the bound is exactly 1 regardless of pilot size.
+
+The exact tail check supports up to 128 questions and 32 decimal places in d. In the browser, enter up to 30 decimal places in percentage points, with at most 128 characters per input. Beyond those limits a close call is **indeterminate**: neither paired plan nor its budget projection is shown. Independent planning is unaffected.
 
 ## The simulation
 
-For binary outcomes A and B, let δ = E[A−B] and q = P(A≠B), the fraction of items where exactly one model is right. The four outcomes 00, 01, 10, 11 have probabilities (1−q)/2, (q−δ)/2, (q+δ)/2, (1−q)/2, so Var(A−B) = q−δ².
+The [recorded simulation](../results/known_truth) tests the original planning rules **without** filtering pilots by target feasibility. For example, with one disagreement in 128 and a five-point target, `fixed_effect` and `discordance_bound` give 25 and 115 questions. The current planner withholds both. The simulation assigns outcomes 00, 01, 10, 11 probabilities (1−q)/2, (q−δ)/2, (q+δ)/2, (1−q)/2.
 
 Five designs set q and the target gap: q=1% with 0.5 points, q=5% with 2, q=20% with 2, q=50% with 10, q=80% with 60. Each runs at a true effect of zero, half the target and the target, with pilot sizes 32, 128 and 512.
 
@@ -20,7 +33,7 @@ The five rules appear in the result files under these names:
 | `known_variance` | Target gap and the true variance q−target² |
 | `exact_oracle` | Smallest n whose exact McNemar power reaches 80% at the true q |
 
-The bound uses Var(A−B) ≤ q, so it needs only the discordance count and stays defined when that count is zero. It is Browne's upper-confidence-limit idea [1] applied to binary pairs, and the CLI calls its budget `bound_items_per_model`.
+The bound uses Var(A−B) ≤ q, so it needs only the discordance count and stays defined when that count is zero. It is Browne's upper-confidence-limit idea [1] applied to binary pairs.
 
 ## Exact power
 
@@ -56,14 +69,16 @@ A Bradley–Terry fit to 54,985 Chatbot Arena votes over 55 models [3] finds 4 o
 
 ## Recompute
 
+Use a full-history checkout. The provenance check reads the original plan and protocol from the Git commit recorded in [`provenance.json`](../results/prospective/provenance.json); a source archive alone is insufficient.
+
 ```sh
 uv sync --locked
 uv run python scripts/calibrate.py        # tables and known_truth.svg, no model downloads
 uv run python scripts/hero.py             # docs/hero-*.svg from the result files
-uv run python scripts/check_results.py    # recompute everything and compare with the saved files
+uv run python scripts/check_results.py    # compare regenerated outputs and check saved evidence
 ```
 
-`check_results.py` allows 1e-12 relative drift and compares the figures and the example CSV with the saved ones. It also checks simulated rates against exact power, null error rates, Holm families and plan counts, and CI runs it on both x86-64 and arm64.
+`check_results.py` regenerates the known-truth tables, their figure, the light and dark versions of the README simulation graphic and the example CSV for comparison. It regrades the saved completions and recomputes comparisons, not model answers. It checks matrix provenance, Holm families, Arena fits and saved resampling results. The other SVGs, including `figures/prospective.svg`, are parsed, not regenerated.
 
 ## References
 

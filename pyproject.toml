@@ -32,7 +32,7 @@ target-version = "py311"
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "examples/replacement"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/eval_power"]

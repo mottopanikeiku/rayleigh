@@ -15,6 +15,7 @@ from .analysis import wilson_interval
 from .stats import (
     _mcnemar_tails,
     _normal_power,
+    _pilot_counts,
     _target_noncentrality,
     discordance_upper_bound,
     exact_mcnemar_power,
@@ -135,7 +136,10 @@ def known_truth_budgets(target, discordance):
 
 
 def plan_counts(counts, target, discordance, rule):
-    """Per-pilot budgets: -1 denotes an undefined plan, never a zero-item study.
+    """Historical simulation budgets; -1 denotes an undefined plan.
+
+    These rules deliberately evaluate the original plug-ins without the CLI's
+    target-feasibility screen. Their detection rates are not recommendations.
 
     fixed_effect uses unbiased pilot Var(A-B) in the Gaussian formula.
     discordance_bound instead uses a one-sided 95% Clopper-Pearson upper bound
@@ -145,20 +149,22 @@ def plan_counts(counts, target, discordance, rule):
     exact McNemar power >= POWER at the true q and the meaningful effect.
     All rules target nominal, not familywise, 80% power.
     """
-    counts = np.asarray(counts)
+    counts = _pilot_counts(counts)
+    if counts.shape[-1:] != (4,):
+        raise ValueError("pilots require four cell counts [00, 01, 10, 11]")
     n = counts.sum(axis=-1)
-    if np.any(n < 2) or np.any(counts < 0):
-        raise ValueError("pilots require at least two items and nonnegative counts")
+    if np.any(n < 2) or np.any(n >= 2**53):
+        raise ValueError("pilots require at least two items and fewer than 2**53")
     d = counts[..., 1] + counts[..., 2]
     gap = (counts[..., 2] - counts[..., 1]) / n
     if rule == "exact_oracle":
         return np.full(gap.shape, exact_oracle_items(target, discordance), dtype=np.int64)
     variance = (d / n - gap**2) * n / (n - 1)
-    effect = np.full(gap.shape, target)
+    effect = np.full(gap.shape, target, dtype=float)
     if rule == "observed_gap":
         effect = np.abs(gap)
     elif rule == "discordance_bound":
-        variance = discordance_upper_bound(d, n)
+        variance = np.asarray(discordance_upper_bound(d, n))
     elif rule == "known_variance":
         variance = np.full(gap.shape, discordance - target**2)
     elif rule != "fixed_effect":
@@ -166,9 +172,14 @@ def plan_counts(counts, target, discordance, rule):
     valid = (variance > 0) & (effect > 0)
     result = np.full(gap.shape, -1, dtype=np.int64)
     factor = _target_noncentrality(ALPHA, POWER) ** 2
-    result[valid] = np.maximum(1, np.ceil(factor * variance[valid] / effect[valid] ** 2)).astype(
-        np.int64
-    )
+    with np.errstate(divide="raise", over="raise", under="raise"):
+        try:
+            items = np.ceil(factor * variance[valid] / effect[valid] ** 2)
+        except FloatingPointError as exc:
+            raise ValueError("budget exceeds the numerical planning range") from exc
+    if np.any(items >= 2**63):
+        raise ValueError("budget exceeds the int64 planning range")
+    result[valid] = np.maximum(1, items)
     return result
 
 

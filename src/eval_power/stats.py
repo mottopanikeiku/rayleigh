@@ -1,6 +1,7 @@
 """Paired binary statistics and two-sided Gaussian sample-size approximations."""
 
 import math
+from fractions import Fraction
 from numbers import Integral, Real
 
 import numpy as np
@@ -22,17 +23,31 @@ def _binary_pair(a, b, minimum=1):
     return a.astype(np.float64, copy=False), b.astype(np.float64, copy=False)
 
 
+def _independent(n, sa, sb):
+    return Fraction(sa * (n - sa) + sb * (n - sb), n * n)
+
+
+def _paired(n, sa, sb, discordant):
+    # Sum of squared differences = discordances; sum of differences = sa-sb.
+    return Fraction(n * discordant - (sa - sb) ** 2, n * (n - 1))
+
+
+def _paired_counts(a, b):
+    """Sufficient counts for comparing both variances to exact target limits."""
+    a, b = _binary_pair(a, b, minimum=2)
+    sa, sb = int(np.count_nonzero(a)), int(np.count_nonzero(b))
+    return len(a), sa, sb, int(np.count_nonzero(a != b))
+
+
 def paired_variance(a, b) -> float:
     """Sample variance (ddof=1) of aligned binary differences A minus B."""
-    a, b = _binary_pair(a, b, minimum=2)
-    return float(np.var(a - b, ddof=1))
+    return float(_paired(*_paired_counts(a, b)))
 
 
 def unpaired_variance(a, b) -> float:
     """Plug-in binomial variance pA(1-pA)+pB(1-pB), without dividing by n."""
     a, b = _binary_pair(a, b)
-    pa, pb = float(a.mean()), float(b.mean())
-    return pa * (1 - pa) + pb * (1 - pb)
+    return float(_independent(len(a), int(np.count_nonzero(a)), int(np.count_nonzero(b))))
 
 
 def paired_se(a, b) -> float:
@@ -217,18 +232,24 @@ def exact_mcnemar_power(delta, discordance, n, alpha=0.05) -> float:
     return float(np.clip(math.fsum(pieces), 0, 1))
 
 
+def _pilot_counts(values):
+    """Use signed arithmetic and keep unit increments exact in float64."""
+    values = np.asarray(values)
+    if values.dtype.kind not in "iu" or np.any(values < 0) or np.any(values >= 2**53):
+        raise ValueError("pilot counts must be nonnegative integers below 2**53")
+    return values.astype(np.int64, copy=False)
+
+
 def discordance_upper_bound(discordant, n, confidence=0.95):
     """One-sided Clopper-Pearson upper bound on q = P(A != B) from a paired pilot.
 
     Var(A - B) = q - delta**2 <= q, so the bound is a conservative planning
     variance that ignores the pilot's signed gap. A pilot without discordant
     items still gives a positive bound; an all-discordant pilot gives 1.
-    Accepts integer scalars or broadcastable integer arrays.
+    Accepts integer scalars or broadcastable integer arrays with n < 2**53.
     """
-    discordant, n = np.asarray(discordant), np.asarray(n)
-    if discordant.dtype.kind not in "iu" or n.dtype.kind not in "iu":
-        raise ValueError("discordant and n must be integer counts")
-    if np.any(n < 1) or np.any(discordant < 0) or np.any(discordant > n):
+    discordant, n = _pilot_counts(discordant), _pilot_counts(n)
+    if np.any(n < 1) or np.any(discordant > n):
         raise ValueError("require n >= 1 and 0 <= discordant <= n")
     confidence = _finite_real(confidence, "confidence")
     if not 0 < confidence < 1:

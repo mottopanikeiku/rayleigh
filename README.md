@@ -1,57 +1,63 @@
 # rayleigh
 
-rayleigh is a sample-size calculator for comparing two LLMs on the same benchmark questions, with a [browser version](https://mottopanikeiku.github.io/rayleigh/) for quick what-ifs and a Python planner that reads your pilot scores.
+**How many questions should both models answer?** [Open the calculator](https://mottopanikeiku.github.io/rayleigh/) or give the Python planner a CSV of right-or-wrong scores.
 
-[<img src="docs/calculator.png" alt="The rayleigh calculator planning a 5-point gap from a 64-question pilot with 10 disagreements: 787 shared items" width="420">](https://mottopanikeiku.github.io/rayleigh/)
+Say a **five-point** accuracy gap matters. In the [example pilot](examples/gsm8k_qwen7_phi35_pilot.csv), exactly one model was right on 10 of 64 questions. At 80% target power and two-sided alpha 0.05:
 
-You give it the smallest accuracy gap you care about and how often the two models disagree (one right, the other wrong). Disagreement drives the variance of a paired comparison, so two models that tend to miss the same questions need fewer of them to tell apart.
+| Planning rule | New questions per model | Is 600 enough? |
+|---|---:|---|
+| Paired, using the sample variance of the score differences | 496 | Yes |
+| Paired, allowing for uncertainty in the disagreement rate | **787** | No, short by 187 |
+| Independent question sets, using the two pilot accuracies | 611 | No, short by 11 per model |
+
+The calculator uses the **787-question** plan. Both models answer the **same** new questions: 1,574 answers, excluding the pilot. For a fixed gap, more disagreements mean more noise. A small pilot can understate that noise.
 
 ## From a pilot
 
-Score both models on a few dozen shared questions and save one row per question: `item_id`, `model_a`, `model_b`, each 0 or 1. The example is 64 GSM8K questions answered greedily by Qwen2.5-7B and Phi-3.5-mini.
+Choose your target gap before looking at scores. From this checkout with [uv](https://docs.astral.sh/uv/) and Python 3.11 or newer (the `rayleigh` package on PyPI is unrelated):
 
 ```sh
 uv sync --locked
-uv run rayleigh --difference 0.05 --pilot examples/gsm8k_qwen7_phi35_pilot.csv
+uv run rayleigh --difference 0.05 --pilot examples/gsm8k_qwen7_phi35_pilot.csv --budget 600
 ```
 
-`--difference 0.05` asks for a five-point gap, and the JSON it prints ends with the budgets in questions per model:
+The example uses greedy answers from Qwen2.5-7B and Phi-3.5-mini on GSM8K. For your own CSV, use exactly `item_id,model_a,model_b`: one unique ID and two `0` or `1` scores per shared question, at least two questions. `--difference 0.05` means five percentage points, not a 5% relative change.
 
-```text
-"paired_items_per_model": 496,
-"bound_items_per_model": 787,
-"unpaired_items_per_model": 611
-```
+- `paired_items_per_model` uses the sample variance of signed differences. `unpaired_items_per_model` uses the sum of the two binomial variances. If an estimate is zero or [incompatible with the target gap](docs/method.md#planning-from-a-new-pilot), that plan and its budget projection are `null`. The raw estimate stays in the output.
+- `bound_items_per_model` uses a one-sided 95% upper confidence bound on disagreement as a conservative variance. A five-point gap requires at least 5% disagreement. If the gap exceeds the bound, both paired plans are `null`. If the [comparison is indeterminate](docs/method.md#planning-from-a-new-pilot), both are withheld with an explanation. `difference_decimal` preserves the pilot target before rounding.
+- `--budget` adds projected power at the target, not a cap. Its `minimum_detectable_difference` holds variance fixed; the new gap need not be feasible. Likewise `--variance` without a pilot is a Gaussian sensitivity calculation, not a binary feasibility check.
 
-The paired budget plugs in the pilot's disagreement rate as is, while the bound budget uses a 95% upper bound on it, which costs more questions and protects you from a pilot that happened to see too few disagreements. From Python the import name is `eval_power`, and since the `rayleigh` package on PyPI is unrelated, install from this checkout:
+All three are Gaussian projections for independent questions. `--groups` reports a cluster standard error for the pilot; it does not adjust the plans. For independent RL training seeds, see [mendel](https://github.com/mottopanikeiku/mendel).
+
+From Python the package is `eval_power`:
 
 ```python
 from eval_power import discordance_upper_bound, read_paired_csv, required_items
 
 item_ids, scores = read_paired_csv("examples/gsm8k_qwen7_phi35_pilot.csv")
 discordant = int((scores[:, 0] != scores[:, 1]).sum())
-n = required_items(0.05, discordance_upper_bound(discordant, len(item_ids)))  # 787
+upper = discordance_upper_bound(discordant, len(item_ids))
+n = required_items(0.05, upper) if 0.05 <= upper else None  # 787
 ```
 
-[`examples/plan_from_pilot.py`](examples/plan_from_pilot.py) also checks exact power at the pilot's disagreement rate, which is 78% for 496 questions and 94% for 787. The [browser calculator](https://mottopanikeiku.github.io/rayleigh/) does the bound plan too: choose pilot counts, enter 64 items with 10 disagreements, and a 5-point gap needs the same 787.
+For a small study, run [`uv run python examples/plan_from_pilot.py`](examples/plan_from_pilot.py). **If** the true disagreement rate were 10/64, exact McNemar power at the five-point gap would be about 78% at 496 questions and 94% at 787. Those are two budgets checked under the same assumed truth, not guarantees from the pilot.
 
-## Choosing a planning rule
+## How much does the rule matter?
 
-Decide the smallest gap you'd care about before looking at any data, and let the pilot estimate only how often the models disagree, since that rate decides which rule to use:
+Five simulations measured the original rules **without** today’s feasibility checks. The target was 80% power. With 128-question pilots:
 
-| Situation | Rule | Power with a 128-question pilot |
-|---|---|---|
-| Models disagree on 20% of questions or more | target gap, pilot's disagreement rate | 77–78% |
-| Models disagree on 5% or fewer | target gap, 95% upper bound on disagreement | about 95%, versus 59–72% without the bound |
-| Tiny budgets | exact McNemar power | a 10-question Gaussian plan had 48% power; exact says 18 |
+- At 1% and 5% disagreement, the sample-variance rule detected the target gap 59% and 72% of the time. The upper-bound rule reached about 95% in both designs. It can be expensive: at 1% disagreement with just 32 pilot questions, every bound plan exceeded 20,000 questions.
+- At 20% and 50% disagreement, the sample-variance rule reached 77–78%. At 80% disagreement and a 60-point gap, even the **true** variance gave a 10-question Gaussian plan with only 47.5% exact power. The exact plan needed 18 questions.
 
-The bound can price you out, though: at 1% disagreement and a 32-question pilot, every bound plan wanted more than 20,000 questions.
-
-Those power figures come from simulating five paired designs with known truth. The figure also includes the shortcut of planning around whatever accuracy gap the pilot showed, which with 128-question pilots and an 80% target found the real difference only 15–68% of the time.
+Using the pilot’s observed gap as the target instead detected the real difference only 15–68% of the time.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/hero-dark.svg"><img alt="Detection rates for five sample-size rules across five paired-evaluation designs" src="docs/hero-light.svg" width="760"></picture>
 
-Each column is one design, with q the share of questions on which exactly one model is right and the effect the true accuracy gap. A budget that can't be planned counts as a miss.
+Each column is one design. **q** is the disagreement rate; the effect is the true accuracy gap. Undefined plans and plans above the 20,000-question cap count as misses.
+
+## A different decision: can a replacement break too many old successes?
+
+If the incumbent already answered an entire question bank, query the candidate in batches and check both net accuracy and lost successes. The [offline replacement audit](examples/replacement/README.md) compares three allocation rules with one stopping rule. It addresses the fixed bank only, not power on future questions.
 
 ## On real models
 
@@ -64,9 +70,16 @@ In a separate analysis of 54,985 historical Chatbot Arena votes, only 4 of 54 ad
 ## Tests
 
 ```sh
-uv run pytest -q tests site/test_fixture.py
-node --test site/*.test.mjs
-uv run python scripts/check_results.py    # recompute every table and compare with the saved files
+uv run pytest -q tests/test_cli.py tests/test_io.py examples/replacement/test_audit.py
+node --test site/math.test.mjs site/format.test.mjs
 ```
 
-Simulation design, exact power, the six-model protocol, the Arena analysis and references are in [docs/method.md](docs/method.md). Benchmark response data comes from tinyBenchmarks and Chatbot Arena, with sources and licenses in [`data/`](data), and the code is MIT licensed.
+With Playwright and Chromium installed, run `node site/check-browser.mjs <local-calculator-url>` against a locally served calculator to test history restoration and mode changes.
+
+## Methods and evidence
+
+See [the methods](docs/method.md) for exact power, experiment designs and reproduction. The [MIT license](LICENSE) covers the code. It does not grant blanket permission to redistribute the evidence:
+
+- The [historical correctness matrices](data/manifest.json) come from tinyBenchmarks. No separate matrix-specific grant was found; the underlying benchmarks have different terms, including unresolved questions about derived data.
+- The [Chatbot Arena aggregates](data/arena_manifest.json) contain vote counts, not conversations. The source card declares Apache-2.0.
+- The six-model study includes saved completions. Check the [protocol’s model terms](results/prospective/protocol.json), including Qwen2.5-3B’s non-commercial research license, and the benchmark terms before reuse.

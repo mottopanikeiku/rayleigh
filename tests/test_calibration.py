@@ -108,6 +108,37 @@ def test_plans_match_public_normal_planner_and_ignore_gap_when_specified():
     assert np.all(bounds >= plan_counts(counts, 0.1, 0.4, "fixed_effect"))
 
 
+@pytest.mark.parametrize("dtype", [np.uint8, np.int8, np.uint64, np.int64])
+def test_unbatched_counts_preserve_signed_gap_and_scalar_bound(dtype):
+    counts = np.array([54, 6, 4, 0], dtype=dtype)
+    assert plan_counts(counts, 0.05, 0.2, "fixed_effect") == 496
+    assert plan_counts(counts, 0.05, 0.2, "discordance_bound") == 787
+    assert plan_counts(counts, 0.05, 0.2, "observed_gap") == required_items(2 / 64, 53 / 336)
+
+
+def test_narrow_cell_sums_and_bound_increments_do_not_wrap():
+    pilots = np.array([[0, 150, 150, 0], [45, 128, 127, 0]], dtype=np.uint8)
+    plans = plan_counts(pilots, 0.05, 0.9, "discordance_bound")
+    assert plans.tolist() == [required_items(0.05, 1), required_items(0.05, 0.8828801272)]
+    bound = discordance_upper_bound(np.uint8(255), 300)
+    assert bound == pytest.approx(0.8828801272, abs=1e-10)
+    vector = discordance_upper_bound(np.array([127, 0], dtype=np.int8), 128)
+    assert vector[0] == pytest.approx(0.95 ** (1 / 128))
+    assert vector[1] == pytest.approx(1 - 0.05 ** (1 / 128))
+
+
+def test_simulation_keeps_historical_unscreened_rules():
+    pilot = [95, 0, 1, 32]
+    assert plan_counts(pilot, 0.05, 0.2, "fixed_effect") == 25
+    assert plan_counts(pilot, 0.05, 0.2, "discordance_bound") == 115
+
+
+@pytest.mark.parametrize("target", [1e-10, 1e-200])
+def test_unrepresentable_simulation_counts_do_not_turn_into_negative_plans(target):
+    with pytest.raises(ValueError, match="planning range"):
+        plan_counts([54, 6, 4, 0], target, 0.2, "fixed_effect")
+
+
 def test_no_discordance_does_not_mean_zero_budget():
     counts = np.array([[16, 0, 0, 16]])
     assert plan_counts(counts, 0.02, 0.05, "observed_gap")[0] == -1
@@ -133,6 +164,8 @@ def test_discordance_bound_is_one_sided_clopper_pearson():
         (True, 10, 0.95),
         (-1, 10, 0.95),
         (11, 10, 0.95),
+        (0, np.uint64(2**64 - 1), 0.95),
+        (np.uint64(2**53), 2**53, 0.95),
         (0, 0, 0.95),
         (1, 10, 0),
         (1, 10, 1),
